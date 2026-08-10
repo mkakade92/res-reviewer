@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Resume Reviewer</title>
+    <style>
+      body {
+        font-family: Arial, sans-serif;
+        margin: 0;
+        background: #f6f8fb;
+        color: #1f2937;
+      }
+      .container {
+        max-width: 900px;
+        margin: 3rem auto;
+        background: white;
+        padding: 2rem;
+        border-radius: 12px;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.06);
+      }
+      h1 {
+        margin-top: 0;
+      }
+      form {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1rem;
+        align-items: center;
+        margin-bottom: 1.5rem;
+      }
+      input[type="file"] {
+        flex: 1;
+      }
+      button {
+        padding: 0.7rem 1.2rem;
+        border: none;
+        border-radius: 8px;
+        background: #2563eb;
+        color: white;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.7;
+        cursor: wait;
+      }
+      .status {
+        margin-bottom: 1rem;
+        font-weight: 600;
+      }
+      .loading-row {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        margin-bottom: 1rem;
+      }
+      .spinner {
+        width: 18px;
+        height: 18px;
+        border: 3px solid #dbeafe;
+        border-top-color: #2563eb;
+        border-radius: 50%;
+        animation: spin 0.8s linear infinite;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      .card {
+        border: 1px solid #e5e7eb;
+        border-radius: 10px;
+        padding: 1rem;
+        margin-bottom: 1rem;
+      }
+      .card h3 {
+        margin-top: 0;
+        text-transform: capitalize;
+      }
+      .suggestions {
+        padding-left: 1.2rem;
+      }
+      .muted {
+        color: #6b7280;
+      }
+      pre {
+        white-space: pre-wrap;
+        word-break: break-word;
+        background: #f8fafc;
+        padding: 1rem;
+        border-radius: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h1>Resume Reviewer</h1>
+      <p>Upload a PDF or DOCX resume and review the AI-generated feedback.</p>
+
+      <form id="review-form">
+        <input
+          id="file-input"
+          type="file"
+          accept=".pdf,.docx,.md,.markdown"
+          required
+        />
+        <button id="submit-btn" type="submit">Analyze Resume</button>
+      </form>
+
+      <div id="status" class="status muted">Choose a document to begin.</div>
+      <div id="loading-row" class="loading-row" hidden>
+        <div class="spinner"></div>
+        <div id="elapsed-time" class="muted">Elapsed: 0.0s</div>
+      </div>
+      <div id="results"></div>
+    </div>
+
+    <script>
+      const form = document.getElementById("review-form");
+      const fileInput = document.getElementById("file-input");
+      const submitBtn = document.getElementById("submit-btn");
+      const status = document.getElementById("status");
+      const loadingRow = document.getElementById("loading-row");
+      const elapsedTime = document.getElementById("elapsed-time");
+      const results = document.getElementById("results");
+
+      loadingRow.hidden = true;
+      loadingRow.style.display = "none";
+
+      function renderSection(title, section) {
+        const card = document.createElement("div");
+        card.className = "card";
+        const suggestions =
+          Array.isArray(section.suggestions) && section.suggestions.length
+            ? section.suggestions
+            : ["No suggestions generated."];
+
+        card.innerHTML = `
+          <h3>${title}</h3>
+          <p><strong>Feedback:</strong> ${section.feedback || "No feedback generated."}</p>
+          <p><strong>Suggestions:</strong></p>
+          <ul class="suggestions">
+            ${suggestions.map((item) => `<li>${item}</li>`).join("")}
+          </ul>
+        `;
+        return card;
+      }
+
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+
+        const file = fileInput.files[0];
+        if (!file) {
+          status.textContent = "Please choose a PDF, DOCX, or markdown file.";
+          return;
+        }
+
+        const formData = new FormData();
+        formData.append("file", file);
+
+        submitBtn.disabled = true;
+        status.textContent = "Analyzing document...";
+        results.innerHTML = "";
+        loadingRow.hidden = false;
+        loadingRow.style.display = "flex";
+        const startedAt = performance.now();
+        let timerId = null;
+
+        const tick = () => {
+          const elapsed = ((performance.now() - startedAt) / 1000).toFixed(1);
+          elapsedTime.textContent = `Elapsed: ${elapsed}s`;
+          timerId = window.setTimeout(tick, 100);
+        };
+        tick();
+
+        try {
+          const response = await fetch("/analyze", {
+            method: "POST",
+            body: formData,
+          });
+
+          const data = await response.json();
+
+          if (!response.ok) {
+            throw new Error(data.detail || "Unable to analyze the document.");
+          }
+
+          if (data.parsed) {
+            let statusMessage = `Review ready for ${data.filename || "uploaded document"}.`;
+            if (data.analysis_failed) {
+              statusMessage = `Analysis could not be completed successfully. ${data.analysis_error || "Please check that Ollama is running and the selected model is available."}`;
+            } else {
+              const pdfMessage =
+                data.generated_pdf && data.pdf_path
+                  ? `Generated PDF: ${data.pdf_path}`
+                  : "No PDF was generated.";
+              statusMessage += ` ${pdfMessage}`;
+            }
+            status.textContent = statusMessage;
+            const sections = ["summary", "skills", "experience", "education"];
+            sections.forEach((key) => {
+              if (data.parsed[key]) {
+                results.appendChild(renderSection(key, data.parsed[key]));
+              }
+            });
+          } else if (data.raw_model_output) {
+            status.textContent = "The model returned unstructured output.";
+            results.innerHTML = `<div class="card"><h3>Model output</h3><pre>${data.raw_model_output}</pre></div>`;
+          } else {
+            status.textContent = "The server returned an unexpected response.";
+          }
+        } catch (error) {
+          status.textContent = error.message;
+        } finally {
+          if (timerId) {
+            window.clearTimeout(timerId);
+          }
+          loadingRow.hidden = true;
+          loadingRow.style.display = "none";
+          submitBtn.disabled = false;
+        }
+      });
+    </script>
+  </body>
+</html>
